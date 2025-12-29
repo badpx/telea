@@ -191,7 +191,7 @@
                     // E. 取回结果
                     // 重要：inpaint 可能导致 WASM 内存增长，需要重新获取 buffer
                     const resultHeap = new Uint8Array(wasmMemory.buffer);
-                    const resultBytes = resultHeap.subarray(imgPtr, imgPtr + numPixels * 4);
+                    const resultBytes = resultHeap.slice(imgPtr, imgPtr + numPixels * 4);
                     const newImageData = new ImageData(new Uint8ClampedArray(resultBytes), w, h);
                     
                     // F. 更新画面
