@@ -1,0 +1,6 @@
+*.wasm
+.zig-cache/
+zig-out/
+.claude/
+__pycache__/
+*.pyc

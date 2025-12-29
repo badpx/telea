@@ -1,0 +1,66 @@
+<!--pages/inpaint/inpaint.wxml-->
+<view class="container">
+  <!-- 控制面板 -->
+  <view class="controls">
+    <button class="btn btn-upload" bindtap="chooseImage" disabled="{{loading}}">
+      📂 选择图片
+    </button>
+
+    <view class="brush-control">
+      <text>画笔大小: {{brushSize}}</text>
+      <slider
+        min="5"
+        max="50"
+        value="{{brushSize}}"
+        bindchange="onBrushSizeChange"
+        disabled="{{!imageLoaded || loading}}"
+      />
+    </view>
+
+    <button
+      class="btn btn-run"
+      bindtap="runInpaint"
+      disabled="{{!imageLoaded || loading}}"
+      loading="{{loading}}"
+    >
+      🪄 {{loading ? '修复中...' : '开始修复'}}
+    </button>
+
+    <button
+      class="btn btn-reset"
+      bindtap="resetImage"
+      disabled="{{!imageLoaded || loading}}"
+    >
+      🔄 重置
+    </button>
+  </view>
+
+  <!-- Canvas 画布 -->
+  <view class="canvas-container" wx:if="{{imageLoaded}}">
+    <!-- 图像层 -->
+    <canvas
+      type="2d"
+      id="imgCanvas"
+      class="canvas"
+      style="width: {{canvasWidth}}px; height: {{canvasHeight}}px;"
+      disable-scroll="true"
+    />
+
+    <!-- 涂抹层 -->
+    <canvas
+      type="2d"
+      id="maskCanvas"
+      class="canvas canvas-mask"
+      style="width: {{canvasWidth}}px; height: {{canvasHeight}}px;"
+      bindtouchstart="onTouchStart"
+      bindtouchmove="onTouchMove"
+      bindtouchend="onTouchEnd"
+      disable-scroll="true"
+    />
+  </view>
+
+  <!-- 提示信息 -->
+  <view class="tips" wx:if="{{!imageLoaded}}">
+    <text>👆 点击"选择图片"开始使用</text>
+  </view>
+</view>

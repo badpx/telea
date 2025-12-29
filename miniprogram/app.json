@@ -1,0 +1,13 @@
+{
+  "pages": [
+    "pages/inpaint/inpaint"
+  ],
+  "window": {
+    "navigationBarTitleText": "Telea 图像修复",
+    "navigationBarBackgroundColor": "#1890ff",
+    "navigationBarTextStyle": "white",
+    "backgroundColor": "#f0f2f5",
+    "backgroundTextStyle": "light"
+  },
+  "sitemapLocation": "sitemap.json"
+}

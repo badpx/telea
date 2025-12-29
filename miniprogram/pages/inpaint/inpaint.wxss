@@ -1,0 +1,76 @@
+/* pages/inpaint/inpaint.wxss */
+.container {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 20rpx;
+  background-color: #f0f2f5;
+  min-height: 100vh;
+}
+
+.controls {
+  width: 100%;
+  background: white;
+  padding: 30rpx;
+  border-radius: 16rpx;
+  box-shadow: 0 4rpx 10rpx rgba(0, 0, 0, 0.1);
+  margin-bottom: 30rpx;
+}
+
+.btn {
+  width: 100%;
+  margin-bottom: 20rpx;
+  border-radius: 8rpx;
+  font-weight: bold;
+}
+
+.btn-upload {
+  background-color: #333;
+  color: white;
+}
+
+.btn-run {
+  background-color: #1890ff;
+  color: white;
+}
+
+.btn-reset {
+  background-color: #ff4d4f;
+  color: white;
+}
+
+.brush-control {
+  margin: 20rpx 0;
+}
+
+.brush-control text {
+  font-size: 28rpx;
+  color: #666;
+}
+
+.canvas-container {
+  position: relative;
+  border: 4rpx solid #ccc;
+  border-radius: 8rpx;
+  overflow: hidden;
+  background: repeating-conic-gradient(#f0f0f0 0% 25%, white 0% 50%)
+              50% / 20px 20px;
+}
+
+.canvas {
+  display: block;
+}
+
+.canvas-mask {
+  position: absolute;
+  top: 0;
+  left: 0;
+  opacity: 0.6;
+}
+
+.tips {
+  margin-top: 100rpx;
+  color: #999;
+  font-size: 32rpx;
+  text-align: center;
+}

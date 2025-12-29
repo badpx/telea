@@ -1,0 +1,248 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>WebAssembly Telea Image Inpainting</title>
+    <style>
+        body { font-family: sans-serif; display: flex; flex-direction: column; align-items: center; background: #f0f2f5; padding: 20px; }
+        .controls { margin-bottom: 20px; background: white; padding: 15px; border-radius: 8px; box-shadow: 0 2px 5px rgba(0,0,0,0.1); }
+        .canvas-container { position: relative; border: 2px solid #ccc; background: url('data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABAAAAAQCAYAAAAf8/9hAAAABGdBTUEAALGPC/xhBQAAAAlwSFlzAAAOwgAADsIBFShKgAAAABhJREFUOBFjYBgFoyEwGgIgQwD///8MABoQBiCxy12DAAAAAElFTkSuQmCC'); }
+        canvas { display: block; cursor: crosshair; }
+        /* 两个 Canvas 重叠：底下放图，上面放 Mask 绘制层 */
+        #maskCanvas { position: absolute; top: 0; left: 0; opacity: 0.6; pointer-events: auto; }
+        .btn { padding: 8px 16px; margin: 0 5px; cursor: pointer; border: none; border-radius: 4px; color: white; font-weight: bold; }
+        .btn-upload { background: #333; }
+        .btn-run { background: #007bff; }
+        .btn-reset { background: #dc3545; }
+        .btn-compare { background: #28a745; user-select: none; }
+        .btn:disabled { background: #ccc; cursor: not-allowed; }
+        .spinner { display: inline-block; width: 12px; height: 12px; border: 2px solid rgba(255,255,255,0.3); border-radius: 50%; border-top-color: #fff; animation: spin 1s ease-in-out infinite; display: none; margin-left: 5px;}
+        @keyframes spin { to { transform: rotate(360deg); } }
+    </style>
+</head>
+<body>
+
+    <div class="controls">
+        <input type="file" id="fileInput" accept="image/*" style="display:none">
+        <button class="btn btn-upload" onclick="document.getElementById('fileInput').click()">📂 加载图片</button>
+        <span>画笔大小: <input type="range" id="brushSize" min="1" max="50" value="10"></span>
+        <button class="btn btn-run" id="runBtn" disabled>🪄 修复 (Inpaint) <div class="spinner" id="loadingSpinner"></div></button>
+        <button class="btn btn-compare" id="compareBtn" disabled>👁️ 按住对比原图</button>
+        <button class="btn btn-reset" id="resetBtn" disabled>🔄 重置</button>
+    </div>
+
+    <div class="canvas-container" id="container" style="display:none">
+        <canvas id="imgCanvas"></canvas>
+        <canvas id="maskCanvas"></canvas>
+    </div>
+
+    <script>
+        let wasmModule = null;
+        let wasmMemory = null;
+        let originalImageData = null; // 保存原始图片数据用于重置/对比
+        let resultImageData = null;   // 保存修复后的图片数据
+
+        const imgCanvas = document.getElementById('imgCanvas');
+        const imgCtx = imgCanvas.getContext('2d', { willReadFrequently: true });
+        const maskCanvas = document.getElementById('maskCanvas');
+        const maskCtx = maskCanvas.getContext('2d');
+        const container = document.getElementById('container');
+        
+        const runBtn = document.getElementById('runBtn');
+        const compareBtn = document.getElementById('compareBtn');
+        const resetBtn = document.getElementById('resetBtn');
+        const spinner = document.getElementById('loadingSpinner');
+
+        // 1. 加载 WASM
+        async function loadWasm() {
+            try {
+                // 加载 zig build 构建后的 telea.wasm 文件
+                const response = await fetch('zig-out/lib/telea.wasm');
+                const buffer = await response.arrayBuffer();
+                const obj = await WebAssembly.instantiate(buffer, {
+                    env: {} // Zig freestanding 不需要特殊 imports
+                });
+                
+                wasmModule = obj.instance.exports;
+                wasmMemory = wasmModule.memory;
+                console.log("WASM Loaded");
+            } catch (err) {
+                console.error("WASM Load Failed:", err);
+                alert("无法加载 zig-out/lib/telea.wasm，请确保已运行 'zig build -Doptimize=ReleaseSmall' 编译并通过 Web 服务器运行此页面。");
+            }
+        }
+        loadWasm();
+
+        // 2. 图片上传处理
+        document.getElementById('fileInput').addEventListener('change', function(e) {
+            const file = e.target.files[0];
+            if(!file) return;
+
+            const reader = new FileReader();
+            reader.onload = function(event) {
+                const img = new Image();
+                img.onload = function() {
+                    // 限制图片尺寸防止运算太慢 (最大 800px)
+                    let w = img.width;
+                    let h = img.height;
+                    const maxDim = 800;
+                    if(w > maxDim || h > maxDim) {
+                        const scale = maxDim / Math.max(w, h);
+                        w *= scale;
+                        h *= scale;
+                    }
+
+                    // 设置 Canvas 尺寸
+                    imgCanvas.width = w;
+                    imgCanvas.height = h;
+                    maskCanvas.width = w;
+                    maskCanvas.height = h;
+                    container.style.display = 'block';
+
+                    // 绘制原图
+                    imgCtx.drawImage(img, 0, 0, w, h);
+                    originalImageData = imgCtx.getImageData(0, 0, w, h);
+                    resultImageData = null; // 清空上次结果
+
+                    // 重置 Mask
+                    maskCtx.clearRect(0, 0, w, h);
+
+                    runBtn.disabled = false;
+                    resetBtn.disabled = false;
+                    compareBtn.disabled = true;
+                }
+                img.src = event.target.result;
+            }
+            reader.readAsDataURL(file);
+        });
+
+        // 3. 画笔逻辑 (在 maskCanvas 上画红色)
+        let isDrawing = false;
+        let lastX = 0;
+        let lastY = 0;
+
+        maskCanvas.addEventListener('mousedown', (e) => {
+            isDrawing = true;
+            [lastX, lastY] = [e.offsetX, e.offsetY];
+        });
+        maskCanvas.addEventListener('mousemove', (e) => {
+            if (!isDrawing) return;
+            draw(e.offsetX, e.offsetY);
+        });
+        maskCanvas.addEventListener('mouseup', () => isDrawing = false);
+        maskCanvas.addEventListener('mouseout', () => isDrawing = false);
+
+        function draw(x, y) {
+            maskCtx.lineCap = 'round';
+            maskCtx.lineJoin = 'round';
+            maskCtx.lineWidth = document.getElementById('brushSize').value;
+            maskCtx.strokeStyle = 'rgba(255, 0, 0, 1)'; // 纯红笔触
+            maskCtx.beginPath();
+            maskCtx.moveTo(lastX, lastY);
+            maskCtx.lineTo(x, y);
+            maskCtx.stroke();
+            [lastX, lastY] = [x, y];
+        }
+
+        // 4. 核心：调用 WASM 进行修复
+        runBtn.addEventListener('click', async () => {
+            if (!wasmModule) return;
+
+            const w = imgCanvas.width;
+            const h = imgCanvas.height;
+            const numPixels = w * h;
+
+            spinner.style.display = 'inline-block';
+            runBtn.disabled = true;
+
+            // 给 UI 线程喘息时间渲染 Spinner
+            setTimeout(() => {
+                try {
+                    // A. 准备数据
+                    const currentImgData = imgCtx.getImageData(0, 0, w, h); // 当前图像(RGBA)
+                    const maskDataRaw = maskCtx.getImageData(0, 0, w, h);   // Mask图像(RGBA)
+
+                    // B. 申请 WASM 内存
+                    const imgPtr = wasmModule.alloc(numPixels * 4); // RGBA
+                    const maskPtr = wasmModule.alloc(numPixels);    // 单通道 Mask
+
+                    // C. JS 数据 -> WASM 内存
+                    const wasmHeapU8 = new Uint8Array(wasmMemory.buffer);
+                    
+                    // 拷贝图片数据
+                    wasmHeapU8.set(currentImgData.data, imgPtr);
+
+                    // 提取 Mask 通道 (Alpha > 0 即为 Mask)
+                    const maskBuffer = new Uint8Array(numPixels);
+                    for (let i = 0; i < numPixels; i++) {
+                        // Alpha 通道在 i*4 + 3
+                        if (maskDataRaw.data[i * 4 + 3] > 0) {
+                            maskBuffer[i] = 255;
+                        } else {
+                            maskBuffer[i] = 0;
+                        }
+                    }
+                    wasmHeapU8.set(maskBuffer, maskPtr);
+
+                    // D. 运行算法 (Radius = 5.0)
+                    wasmModule.inpaint(w, h, imgPtr, maskPtr, 5.0);
+
+                    // E. 取回结果
+                    // 重要：inpaint 可能导致 WASM 内存增长，需要重新获取 buffer
+                    const resultHeap = new Uint8Array(wasmMemory.buffer);
+                    const resultBytes = resultHeap.subarray(imgPtr, imgPtr + numPixels * 4);
+                    const newImageData = new ImageData(new Uint8ClampedArray(resultBytes), w, h);
+                    
+                    // F. 更新画面
+                    imgCtx.putImageData(newImageData, 0, 0);
+                    maskCtx.clearRect(0, 0, w, h); // 修复后清除红色涂抹
+
+                    // 保存结果用于对比
+                    resultImageData = newImageData;
+                    compareBtn.disabled = false;
+
+                    // G. 释放内存
+                    wasmModule.dealloc(imgPtr, numPixels * 4);
+                    wasmModule.dealloc(maskPtr, numPixels);
+
+                } catch (e) {
+                    console.error(e);
+                    alert("修复过程中出错");
+                } finally {
+                    spinner.style.display = 'none';
+                    runBtn.disabled = false;
+                }
+            }, 50);
+        });
+
+        // 5. 对比与重置
+        resetBtn.addEventListener('click', () => {
+            if (originalImageData) {
+                imgCtx.putImageData(originalImageData, 0, 0);
+                maskCtx.clearRect(0, 0, imgCanvas.width, imgCanvas.height);
+                compareBtn.disabled = true;
+                resultImageData = null;
+            }
+        });
+
+        // 按住对比按钮显示原图
+        compareBtn.addEventListener('mousedown', () => {
+            if (originalImageData) imgCtx.putImageData(originalImageData, 0, 0);
+        });
+        compareBtn.addEventListener('touchstart', (e) => { // 手机端适配
+            e.preventDefault();
+            if (originalImageData) imgCtx.putImageData(originalImageData, 0, 0);
+        });
+
+        // 松开显示修复图
+        const showResult = () => {
+            if (resultImageData) imgCtx.putImageData(resultImageData, 0, 0);
+        };
+        compareBtn.addEventListener('mouseup', showResult);
+        compareBtn.addEventListener('mouseleave', showResult);
+        compareBtn.addEventListener('touchend', showResult);
+
+    </script>
+</body>
+</html>
